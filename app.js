@@ -86,7 +86,7 @@ function validatePack(p) {
   const bad = [];
   const need = (it, where) => { if (!it.src || !srcIds.has(it.src) || !it.p) bad.push(where + ' ' + (it.id || '?')); };
   (p.notes || []).forEach(n => (n.lines || []).forEach((l, i) => { if (!l.gap) need(l, 'note ' + n.id + ' line ' + (i + 1)); }));
-  (p.facts || []).forEach(f => { need(f, 'fact'); if (!FACT_CATS.includes(f.cat)) bad.push('fact ' + f.id + ' bad category'); });
+  (p.facts || []).forEach(f => { need(f, 'fact'); if (!FACT_CATS.includes(f.cat)) bad.push('fact ' + f.id + ' bad category'); if (f.options && !f.options[f.answer]) bad.push('fact ' + f.id + ' answer'); });
   (p.quiz || []).forEach(q => { need(q, 'quiz'); if (!Array.isArray(q.options) || q.answer == null || !q.options[q.answer]) bad.push('quiz ' + q.id + ' answer'); });
   const ids = [...(p.facts || []), ...(p.quiz || [])].map(x => x.id);
   if (new Set(ids).size !== ids.length) bad.push('duplicate card ids');
@@ -188,7 +188,7 @@ function productTile(p) {
     <span class="small muted">${fd} of ${ft} critical facts · v${esc(p.packVersion)}${checkedInfo(p) ? '' : ' · not checked'}</span></div>
     ${ring(mastery(p), 58, 6)}</a>`;
 }
-function answerText(x) { return x.kind === 'quiz' ? x.item.options[x.item.answer] : x.item.a; }
+function answerText(x) { return Array.isArray(x.item.options) ? x.item.options[x.item.answer] : x.item.a; }
 
 views.products = () => {
   const list = packList();
@@ -270,7 +270,7 @@ function buildSession(params) {
       const k = cardKey(p, x.item.id);
       const pick = params.pack ? (params.facts ? state(k).streak < 3 || isDue(k) : true)
                  : params.new ? isNew(k) : isDue(k);
-      if (pick) queue.push({ p, x, k });
+      if (pick) { const ord = Array.isArray(x.item.options) ? x.item.options.map((_, i) => i).sort(() => Math.random() - .5) : []; queue.push({ p, x, k, ord }); }
     }
   }
   for (let i = queue.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [queue[i], queue[j]] = [queue[j], queue[i]]; }
@@ -289,25 +289,27 @@ function renderCard() {
       <p class="muted">${s.right} of ${s.queue.length} right. Missed cards will come back sooner.</p>
       <a class="btn primary block" href="#/">Back to Today</a></div>`;
   }
-  const { p, x } = s.queue[s.i]; const it = x.item;
+  const { p, x, ord } = s.queue[s.i]; const it = x.item;
+  const mcq = Array.isArray(it.options) && it.options[it.answer] != null;
+  if (s.stage === 'think' && mcq) s.stage = 'options';
   const pct = Math.round(100 * s.i / s.queue.length);
   let body = `<div class="row spread"><span class="cat-badge" style="--cat:${catVar(p)}">${esc(p.product)}</span>
     <span class="chip">${x.kind === 'fact' ? CAT_ICON[it.cat] + ' ' + esc(cap(it.cat)) : 'Quiz'}</span></div>
     <h2>${esc(it.q)}</h2>`;
   if (s.stage === 'think') {
-    body += `<div class="think">💭 Answer in your head first</div><button class="btn primary block" data-act="reveal">${x.kind === 'quiz' ? 'Show options' : 'Show answer'}</button>`;
-  } else if (x.kind === 'quiz' && s.stage === 'options') {
-    body += it.options.map((o, i) => `<button class="opt" data-act="pick" data-i="${i}"><span class="lt">${String.fromCharCode(65 + i)}</span>${esc(o)}</button>`).join('');
-  } else if (x.kind === 'quiz' && s.stage === 'answered') {
+    body += `<div class="think">💭 Answer in your head first</div><button class="btn primary block" data-act="reveal">${'Show answer'}</button>`;
+  } else if (mcq && s.stage === 'options') {
+    body += ord.map((i, n) => `<button class="opt" data-act="pick" data-i="${i}"><span class="lt">${String.fromCharCode(65 + n)}</span>${esc(it.options[i])}</button>`).join('');
+  } else if (mcq && s.stage === 'answered') {
     const ok = s.picked === it.answer;
-    body += it.options.map((o, i) => `<div class="opt ${i === it.answer ? 'right' : i === s.picked ? 'wrong' : 'dim'}"><span class="lt">${String.fromCharCode(65 + i)}</span>${esc(o)}</div>`).join('');
+    body += ord.map((i, n) => `<div class="opt ${i === it.answer ? 'right' : i === s.picked ? 'wrong' : 'dim'}"><span class="lt">${String.fromCharCode(65 + n)}</span>${esc(it.options[i])}</div>`).join('');
     body += `<div class="feedback ${ok ? 'good' : 'bad'}">${ok ? '✓ Correct' : '✗ Not quite'}</div><p style="margin:4px 0 8px">${esc(it.explain || '')}</p>${ref(p, it)}`;
     body += ok ? confButtons() : `<button class="btn primary block" data-act="next">Next</button>`;
-  } else if (x.kind === 'fact' && s.stage === 'options') {
+  } else if (!mcq && s.stage === 'options') {
     body += `<div class="answer">${esc(it.a)}</div><div style="margin:8px 0 14px">${ref(p, it)}</div>
       <p class="muted small" style="text-align:center">Did your answer match?</p>
       <div class="grid2"><button class="btn" data-act="self" data-ok="0">✗ Missed it</button><button class="btn primary" data-act="self" data-ok="1">✓ Got it</button></div>`;
-  } else if (x.kind === 'fact' && s.stage === 'answered') {
+  } else if (!mcq && s.stage === 'answered') {
     body += `<div class="answer">${esc(it.a)}</div><div style="margin:8px 0">${ref(p, it)}</div>` + confButtons();
   }
   return `<div class="qtop"><a href="#/" aria-label="Close">✕</a><div class="bar"><span style="width:${pct}%"></span></div>
@@ -387,7 +389,7 @@ views.manage = () => {
   <h2>About</h2>
   <p class="small muted">App version ${APP_VERSION}. Works offline after the first visit. Keep a strong passcode and auto-lock on this device.</p>`;
 };
-const APP_VERSION = '0.3.1';
+const APP_VERSION = '0.4.0';
 let pendingConfirm = null;
 function bindManage() {
   const pf = $('#packFile'); if (!pf) return;
