@@ -96,17 +96,40 @@ function validatePack(p) {
 
 /* ---------- views ---------- */
 /* ---------- look and feel helpers ---------- */
-const CAT_COLOR = [
-  [/life/i, '--c-life'], [/invest/i, '--c-invest'], [/endow|saving/i, '--c-save'],
-  [/accident|hospital|health/i, '--c-health'], [/high net|hnw|prestige|index/i, '--c-hnw']
+/* Six content categories. A product joins one by its pack "category" (or name). */
+const ICONS = {
+  health: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M5.5 12h3l1.5-3 2.5 6 1.5-3h4.5"/>',
+  wealth: '<path d="M4 19h16"/><path d="M6 16l4-5 3 3 5-7"/><path d="M14 7h4v4"/>',
+  life: '<path d="M12 3a9 9 0 0 1 9 9H3a9 9 0 0 1 9-9z"/><path d="M12 12v6a2 2 0 0 0 4 0"/>',
+  retire: '<circle cx="12" cy="13" r="4"/><path d="M12 4v2M4.9 7.9l1.4 1.4M19.1 7.9l-1.4 1.4M3 17h18M6 20h12"/>',
+  legacy: '<path d="M12 21v-7"/><path d="M12 14c-4 0-7-2.5-7-6a5 5 0 0 1 7-4.6A5 5 0 0 1 19 8c0 3.5-3 6-7 6z"/><path d="M9 21h6"/>',
+  hnw: '<path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 4l3 16M15 4l-3 16"/>',
+  other: '<path d="M4 6a2 2 0 0 1 2-2h12v16H6a2 2 0 0 1-2-2z"/><path d="M8 4v16"/>'
+};
+const CATS = [
+  { id: 'health', name: 'Health Insurance', re: /health|hospital|accident|medical|shield/i, c: '#ff3d68', g1: '#ff3d68', g2: '#ff8a5c' },
+  { id: 'wealth', name: 'Wealth Accumulation', re: /wealth|invest|endow|saving|accumulat/i, c: '#00b894', g1: '#00b894', g2: '#00d2ff' },
+  { id: 'life', name: 'Life Insurance', re: /\blife\b|term|whole life|protection/i, c: '#6c4cff', g1: '#6c4cff', g2: '#b06bff' },
+  { id: 'retire', name: 'Retirement', re: /retire|annuit|income/i, c: '#ff8a00', g1: '#ff8a00', g2: '#ffd200' },
+  { id: 'legacy', name: 'Legacy', re: /legacy|estate|wealth transfer/i, c: '#0ea5e9', g1: '#2563eb', g2: '#22d3ee' },
+  { id: 'hnw', name: 'High Net Worth', re: /high net|hnw|prestige|index universal|\biul\b/i, c: '#b8860b', g1: '#3b1d6e', g2: '#d4a017' }
 ];
-function catVar(p) { const c = (p.category || '') + ' ' + p.product; const m = CAT_COLOR.find(([re]) => re.test(c)); return `var(${m ? m[1] : '--c-other'})`; }
+const OTHER = { id: 'other', name: 'Other', c: '#3a86ff', g1: '#3a86ff', g2: '#8b5cf6' };
+function catOf(p) {
+  const order = ['hnw', 'legacy', 'retire', 'health', 'wealth', 'life']; // most specific first
+  for (const id of order) { const c = CATS.find(x => x.id === id); if (c.re.test(p.category || '')) return c; }
+  for (const id of order) { const c = CATS.find(x => x.id === id); if (c.re.test(p.product || '')) return c; }
+  return OTHER;
+}
+function catVar(p) { return catOf(p).c; }
+function catStyle(p) { const c = p.id ? p : catOf(p); return `--cat:${c.c};--cg1:${c.g1};--cg2:${c.g2}`; }
+function catIcon(p, size = 24) { const c = p.id ? p : catOf(p); return `<svg class="cicon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[c.id]}</svg>`; }
 function ring(pct, size = 64, stroke = 7, label) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
   return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${pct}%">
     <circle class="bgc" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="${stroke}"/>
     <circle class="fg" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="${stroke}" stroke-linecap="round"
-      stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+      stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" style="--c:${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
     <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${size * 0.26}">${label != null ? label : pct + '%'}</text></svg>`;
 }
 function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
@@ -164,8 +187,8 @@ views.home = () => {
     <h1>Today's plan</h1><div class="sub">${dayLine} · about 2 hours</div>
     <div class="hero-stats">
       <div class="stat"><b>🔥 ${st}</b><span>day streak</span></div>
-      <div class="stat"><b>${due}</b><span>due now</span></div>
-      <div class="stat"><b>${fresh}</b><span>not yet seen</span></div>
+      <div class="stat"><b data-count="${due}">${due}</b><span>due now</span></div>
+      <div class="stat"><b data-count="${fresh}">${fresh}</b><span>not yet seen</span></div>
     </div></div>
   <h2>Your routine</h2>
   <div class="rgrid">
@@ -182,18 +205,24 @@ views.home = () => {
     : '<div class="card flat muted">No mistakes in the last 3 days. Keep it up.</div>'}`;
 };
 function productTile(p) {
-  const [fd, ft] = factsDone(p);
-  return `<a class="card ptile" style="--cat:${catVar(p)}" href="#/product/${encodeURIComponent(p.packId)}">
-    <div class="meta"><span class="cat-badge">${esc(p.category || 'Product')}</span><b>${esc(p.product)}</b>
+  const [fd, ft] = factsDone(p); const c = catOf(p);
+  return `<a class="card ptile" style="${catStyle(c)}" href="#/product/${encodeURIComponent(p.packId)}">
+    <div class="pt-ico">${catIcon(c, 28)}</div>
+    <div class="meta"><span class="cat-badge">${esc(c.name)}</span><b>${esc(p.product)}</b>
     <span class="small muted">${fd} of ${ft} critical facts · v${esc(p.packVersion)}${checkedInfo(p) ? '' : ' · not checked'}</span></div>
-    ${ring(mastery(p), 58, 6)}</a>`;
+    ${ring(mastery(p), 56, 6)}</a>`;
 }
 function answerText(x) { return Array.isArray(x.item.options) ? x.item.options[x.item.answer] : x.item.a; }
 
 views.products = () => {
   const list = packList();
+  const groups = CATS.concat(list.some(p => catOf(p) === OTHER) ? [OTHER] : []);
   return `<div class="eyebrow">Library</div><h1>Products</h1>
-    ${list.length ? list.map(productTile).join('') : '<div class="card flat">No packs yet. <a href="#/manage">Import one</a>.</div>'}`;
+    <div class="catgrid">${groups.map(c => { const n = list.filter(p => catOf(p) === c).length;
+      return `<a class="catcard" style="${catStyle(c)}" href="#/products#cat-${c.id}"><div class="cc-ico">${catIcon(c, 30)}</div><b>${esc(c.name)}</b><span>${n ? n + ' product' + (n === 1 ? '' : 's') : 'Coming soon'}</span></a>`; }).join('')}</div>
+    ${groups.map(c => { const ps = list.filter(p => catOf(p) === c); if (!ps.length) return '';
+      return `<h2 id="cat-${c.id}" class="cat-h" style="${catStyle(c)}">${catIcon(c, 22)} ${esc(c.name)}</h2>${ps.map(productTile).join('')}`; }).join('')}
+    ${list.length ? '' : '<div class="card flat">No packs yet. <a href="#/manage">Import one</a>.</div>'}`;
 };
 
 views.product = (id) => {
@@ -201,18 +230,19 @@ views.product = (id) => {
   const [fd, ft] = factsDone(p);
   const gaps = p.gaps || [];
   const e = encodeURIComponent(id);
-  return `<div style="--cat:${catVar(p)}">${backLink('#/products', 'Products')}
-  <span class="cat-badge">${esc(p.category || 'Product')}</span>
-  <h1>${esc(p.product)}</h1><div class="muted">${esc(p.insurer || '')} · Pack v${esc(p.packVersion)}</div>
+  const c = catOf(p);
+  return `<div style="${catStyle(c)}">${backLink('#/products', 'Products')}
+  <div class="cat-hero"><div class="ch-ico">${catIcon(c, 44)}</div><div class="eyebrow">${esc(c.name)}</div>
+  <h1>${esc(p.product)}</h1><div class="sub">${esc(p.insurer || '')} · Pack v${esc(p.packVersion)}</div></div>
   ${checkBanner(p)}
   <div class="card row" style="flex-wrap:nowrap">${ring(mastery(p), 84, 9)}
     <div style="flex:1"><b>Mastery</b><div class="small muted" style="margin-bottom:8px">Critical facts known: ${fd} of ${ft}</div>
     <div class="bar"><span style="width:${ft ? Math.round(100 * fd / ft) : 0}%"></span></div></div></div>
   <div class="grid2">
-    <a class="btn tile-btn t1" href="#/notes/${e}"><span class="ti">📖</span>Summary notes<small>${(p.notes || []).length} topics</small></a>
-    <a class="btn tile-btn t2" href="#/facts/${e}"><span class="ti">🛡️</span>Critical facts<small>${ft} must-knows</small></a>
-    <a class="btn tile-btn t3" href="#/review?pack=${e}"><span class="ti">🎯</span>Quiz<small>${allItems(p).length} cards</small></a>
-    <a class="btn tile-btn t4" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length} flagged</small></a>
+    <a class="btn tile-btn cg" href="#/notes/${e}"><span class="ti">📖</span>Summary notes<small>${(p.notes || []).length} topics</small></a>
+    <a class="btn tile-btn cg2" href="#/facts/${e}"><span class="ti">🛡️</span>Critical facts<small>${ft} must-knows</small></a>
+    <a class="btn tile-btn cg3" href="#/review?pack=${e}"><span class="ti">🎯</span>Quiz<small>${allItems(p).length} cards</small></a>
+    <a class="btn tile-btn cg4" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length} flagged</small></a>
   </div>
   ${p.scope ? `<div class="banner warn"><span>ℹ︎</span><span>${esc(p.scope)}</span></div>` : ''}
   <h2>Sources</h2>
@@ -223,8 +253,8 @@ views.product = (id) => {
 views.notes = (id) => {
   const p = packs[id]; if (!p) return notFound();
   const gaps = p.gaps || [];
-  return `<div style="--cat:${catVar(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
-  <div class="eyebrow">Summary notes</div><h1>${esc(p.product)}</h1>${checkBanner(p)}
+  return `<div style="${catStyle(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
+  <div class="eyebrow cat-eb">${catIcon(p, 16)} Summary notes</div><h1>${esc(p.product)}</h1>${checkBanner(p)}
   <nav class="toc">${(p.notes || []).map(n => `<a href="#/notes/${encodeURIComponent(id)}#n-${esc(n.id)}">${esc(n.title)}</a>`).join('')}<a href="#/notes/${encodeURIComponent(id)}#gaps">Gaps</a></nav>
   ${(p.notes || []).map(n => `<section class="card" id="n-${esc(n.id)}"><h3>${esc(n.title)}</h3><ul class="notes">
     ${n.lines.map(l => l.gap ? `<li><span class="gap">GAP</span> ${esc(l.t)}</li>` : `<li>${esc(l.t)} ${ref(p, l)}</li>`).join('')}
@@ -250,8 +280,8 @@ views.facts = (id) => {
     const pips = fs.map(f => { const s = Math.min(3, state(cardKey(p, f.id)).streak); return `<span class="pip ${s ? 'p' + s : ''}"></span>`; }).join('');
     return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small>${known} of ${fs.length} known</small></div><div class="pips">${pips}</div></div>`;
   }).join('');
-  return `<div style="--cat:${catVar(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
-  <div class="eyebrow">Critical facts</div><h1>Must-knows</h1>
+  return `<div style="${catStyle(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
+  <div class="eyebrow cat-eb">${catIcon(p, 16)} Critical facts</div><h1>Must-knows</h1>
   <p class="muted">A fact counts as known after 3 right answers in a row. Each square is one fact.</p>
   <div class="card row" style="flex-wrap:nowrap">${ring(ft ? Math.round(100 * fd / ft) : 0, 70, 8, `${fd}/${ft}`)}<div><b>${fd} of ${ft} known</b><div class="small muted">Exclusions, charges, guarantees and risks</div></div></div>
   <div class="card">${rows}</div>
@@ -293,7 +323,7 @@ function renderCard() {
   const mcq = Array.isArray(it.options) && it.options[it.answer] != null;
   if (s.stage === 'think' && mcq) s.stage = 'options';
   const pct = Math.round(100 * s.i / s.queue.length);
-  let body = `<div class="row spread"><span class="cat-badge" style="--cat:${catVar(p)}">${esc(p.product)}</span>
+  let body = `<div class="row spread"><span class="cat-badge" style="${catStyle(p)}">${esc(p.product)}</span>
     <span class="chip">${x.kind === 'fact' ? CAT_ICON[it.cat] + ' ' + esc(cap(it.cat)) : 'Quiz'}</span></div>
     <h2>${esc(it.q)}</h2>`;
   if (s.stage === 'think') {
@@ -332,7 +362,7 @@ document.addEventListener('click', (e) => {
   else if (act === 'next') { next(); return; }
   else return;
   $('#view').innerHTML = renderCard();
-  function next() { s.i++; s.stage = 'think'; s.picked = null; $('#view').innerHTML = renderCard(); window.scrollTo(0, 0); }
+  function next() { s.i++; s.stage = 'think'; s.picked = null; $('#view').innerHTML = renderCard(); const q = $('.qcard'); if (q) q.classList.add('slide'); window.scrollTo(0, 0); }
 });
 
 /* ---------- search ---------- */
@@ -363,7 +393,7 @@ function searchResults(q) {
   if (!hits.length) return `<div class="card flat muted">No matches for “${esc(q)}”.</div>`;
   const hl = s => { let h = esc(s); for (const t of terms) h = h.replace(new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'), '<mark>$1</mark>'); return h; };
   return `<p class="small muted">${hits.length} result${hits.length === 1 ? '' : 's'}</p>` + hits.slice(0, 60).map(h =>
-    `<div class="card" style="--cat:${catVar(h.p)}"><div class="row spread"><span class="cat-badge">${esc(h.p.product)}</span><span class="small muted">${esc(h.where)}</span></div>
+    `<div class="card" style="${catStyle(h.p)}"><div class="row spread"><span class="cat-badge">${esc(h.p.product)}</span><span class="small muted">${esc(h.where)}</span></div>
      <div style="margin-top:6px">${h.gap ? '<span class="gap">GAP</span> ' : ''}${hl(h.text)} ${ref(h.p, h.item)}</div></div>`).join('');
 }
 
@@ -373,8 +403,8 @@ views.manage = () => {
   setTimeout(bindManage);
   return `<div class="eyebrow">Settings</div><h1>Manage</h1>
   <h2>Lesson packs</h2>
-  ${list.map(p => { const c = checkedInfo(p); return `<div class="card" style="--cat:${catVar(p)}">
-    <div class="row spread"><div><span class="cat-badge">${esc(p.category || 'Product')}</span><div style="font-weight:700;font-size:18px">${esc(p.product)}</div>
+  ${list.map(p => { const c = checkedInfo(p); return `<div class="card" style="${catStyle(p)}">
+    <div class="row spread"><div><span class="cat-badge">${esc(catOf(p).name)}</span><div style="font-weight:700;font-size:18px">${esc(p.product)}</div>
     <div class="small muted">v${esc(p.packVersion)} · ${allItems(p).length} cards · ${(p.gaps || []).length} gaps</div></div>${ring(mastery(p), 52, 6)}</div>
     <div class="banner ${c ? 'good' : 'warn'}">${c ? '✓ Checked by you on ' + esc(c.date) : '⚠︎ Not yet checked against the source'}</div>
     <div class="row">
@@ -389,7 +419,7 @@ views.manage = () => {
   <h2>About</h2>
   <p class="small muted">App version ${APP_VERSION}. Works offline after the first visit. Keep a strong passcode and auto-lock on this device.</p>`;
 };
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.5.0';
 let pendingConfirm = null;
 function bindManage() {
   const pf = $('#packFile'); if (!pf) return;
@@ -435,6 +465,17 @@ document.addEventListener('click', (e) => {
 
 function notFound() { return `<h1>Not found</h1><p><a href="#/">Back to Today</a></p>`; }
 
+/* ---------- motion ---------- */
+function animateIn() {
+  const els = document.querySelectorAll('#view .card, #view .rtile, #view .tile-btn, #view .catcard, #view .cat-hero, #view .hero, #view h2');
+  els.forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 14)); el.classList.add('rise'); });
+  document.querySelectorAll('#view [data-count]').forEach(el => {
+    const to = +el.dataset.count; if (!to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t0 = performance.now(); const tick = t => { const k = Math.min(1, (t - t0) / 700); el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(tick); };
+    el.textContent = '0'; requestAnimationFrame(tick);
+  });
+}
+
 /* ---------- router ---------- */
 function route() {
   const [h, anchor] = location.hash.replace(/^#\/?/, '').split('#');
@@ -446,6 +487,7 @@ function route() {
   if (name !== 'manage') pendingConfirm = null;
   if (name !== 'review') session = null;
   $('#view').innerHTML = fn(parts[1], params);
+  animateIn();
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (['search', 'manage'].includes(name) ? name : ['products', 'product', 'notes', 'facts'].includes(name) ? 'products' : 'home')));
   const target = anchor && document.getElementById(anchor);
   if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
