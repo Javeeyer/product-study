@@ -389,7 +389,7 @@ views.manage = () => {
   <h2>About</h2>
   <p class="small muted">App version ${APP_VERSION}. Works offline after the first visit. Keep a strong passcode and auto-lock on this device.</p>`;
 };
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.4.1';
 let pendingConfirm = null;
 function bindManage() {
   const pf = $('#packFile'); if (!pf) return;
