@@ -29,7 +29,7 @@ if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
-const dayStr = d => d.toISOString().slice(0, 10);
+const dayStr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 function srcTitle(pack, srcId) { const s = (pack.sources || []).find(x => x.id === srcId); return s ? s.short || s.title : srcId; }
 function ref(pack, item) { return item.p ? `<span class="ref">${esc(srcTitle(pack, item.src))}, p. ${esc(item.p)}</span>` : ''; }
@@ -64,7 +64,9 @@ function grade(k, correct, confidence) {
     s.wrong++; s.streak = 0; s.box = 0; s.lastWrong = dayStr(today());
   }
   s.due = dayStr(addDays(today(), correct ? Math.max(1, INTERVALS[s.box]) : 0));
-  prog.cards[k] = s; saveProg();
+  prog.cards[k] = s;
+  prog.days = prog.days || []; const td = dayStr(today()); if (!prog.days.includes(td)) prog.days.push(td);
+  saveProg();
 }
 function packList() { return Object.values(packs).sort((a, b) => a.product.localeCompare(b.product)); }
 function checkedInfo(pack) { const c = prog.checked[pack.packId]; return c && c.version === pack.packVersion ? c : null; }
@@ -93,87 +95,164 @@ function validatePack(p) {
 }
 
 /* ---------- views ---------- */
+/* ---------- look and feel helpers ---------- */
+const CAT_COLOR = [
+  [/life/i, '--c-life'], [/invest/i, '--c-invest'], [/endow|saving/i, '--c-save'],
+  [/accident|hospital|health/i, '--c-health'], [/high net|hnw|prestige|index/i, '--c-hnw']
+];
+function catVar(p) { const c = (p.category || '') + ' ' + p.product; const m = CAT_COLOR.find(([re]) => re.test(c)); return `var(${m ? m[1] : '--c-other'})`; }
+function ring(pct, size = 64, stroke = 7, label) {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${pct}%">
+    <circle class="bgc" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="${stroke}"/>
+    <circle class="fg" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="${stroke}" stroke-linecap="round"
+      stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+    <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${size * 0.26}">${label != null ? label : pct + '%'}</text></svg>`;
+}
+function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
+function streak() {
+  const days = new Set(prog.days || []); let n = 0; let d = today();
+  if (!days.has(dayStr(d))) d = addDays(d, -1);
+  while (days.has(dayStr(d))) { n++; d = addDays(d, -1); }
+  return n;
+}
+function overall() {
+  const list = packList(); if (!list.length) return 0;
+  return Math.round(list.reduce((a, p) => a + mastery(p), 0) / list.length);
+}
+function confetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div'); box.className = 'confetti';
+  const cols = ['#6a4fe0', '#14936b', '#f59e0b', '#e11d48', '#3b82f6'];
+  for (let i = 0; i < 60; i++) {
+    const e = document.createElement('i');
+    e.style.left = Math.random() * 100 + 'vw'; e.style.background = cols[i % cols.length];
+    e.style.animationDelay = Math.random() * .5 + 's'; e.style.animationDuration = 1.2 + Math.random() * 1.2 + 's';
+    box.appendChild(e);
+  }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 3000);
+}
+const backLink = (href, label) => `<a class="back" href="${href}">‹ ${esc(label)}</a>`;
+
+/* ---------- views ---------- */
 const views = {};
 
 views.home = () => {
   const list = packList();
   if (!list.length) {
-    return `<h1>Welcome</h1><div class="card"><p>No lesson packs on this device yet.</p>
-      <p>Go to <a href="#/manage">Manage</a> and import a checked lesson pack file (.json).</p></div>`;
+    return `<div class="hero"><div class="eyebrow" style="color:#fff;opacity:.8">${greeting()}</div><h1>Let's get you set up</h1>
+      <div class="sub">Import a checked lesson pack to start studying offline.</div></div>
+      <a class="btn primary block" href="#/manage">Import a lesson pack</a>`;
   }
   const start = new Date(STUDY_START + 'T00:00:00'); const t = today();
-  const dayN = Math.floor((t - start) / 864e5) + 1;
-  const dayLine = dayN >= 1 && dayN <= STUDY_DAYS ? `Day ${dayN} of ${STUDY_DAYS}` :
-    dayN < 1 ? `${1 - dayN} day${1 - dayN === 1 ? '' : 's'} until the study window` : 'Keep-up review: about 15 to 20 minutes';
-  let due = 0, fresh = 0, mistakes = [];
+  const dayN = Math.round((t - start) / 864e5) + 1;
+  const dayLine = dayN >= 1 && dayN <= STUDY_DAYS ? `Study day ${dayN} of ${STUDY_DAYS}` :
+    dayN < 1 ? `${1 - dayN} day${1 - dayN === 1 ? '' : 's'} until your study window` : 'Keep-up review: 15 to 20 minutes';
+  let due = 0, fresh = 0; const mistakes = [];
   const recent = dayStr(addDays(t, -3));
   for (const p of list) for (const x of allItems(p)) {
     const k = cardKey(p, x.item.id);
     if (isDue(k)) due++; if (isNew(k)) fresh++;
     const s = prog.cards[k]; if (s && s.lastWrong && s.lastWrong >= recent) mistakes.push({ p, x });
   }
-  return `<h1>Today</h1><p class="muted">${dayLine} · about 2 hours</p>
-  <a class="btn block primary" href="#/review">1. Recall: ${due} card${due === 1 ? '' : 's'} due <span class="small">(20 min)</span></a>
-  <div class="card"><b>2. New material</b> <span class="small muted">(60 min)</span>
-    ${list.map(p => `<a class="btn block" href="#/product/${encodeURIComponent(p.packId)}">${esc(p.product)} <span class="small muted">· ${mastery(p)}% mastered</span></a>`).join('')}
-  </div>
-  <a class="btn block" href="#/review?new=1">3. Quiz: ${fresh} new card${fresh === 1 ? '' : 's'} not yet seen <span class="small">(30 min)</span></a>
-  <div class="card"><b>4. Review mistakes</b> <span class="small muted">(10 min, last 3 days)</span>
-    ${mistakes.length ? '<ul>' + mistakes.slice(0, 12).map(m => `<li>${esc(m.x.item.q)}<br><span class="small">${esc(answerText(m.x))}</span> ${ref(m.p, m.x.item)}</li>`).join('') + '</ul>'
-      : '<p class="muted">No recent mistakes.</p>'}
-  </div>`;
+  const st = streak();
+  const step = (href, g, n, title, sub, mins) => `<a class="card step" href="${href}"><div class="ico ${g}">${n}</div>
+    <div class="txt"><b>${title}</b><span>${sub}</span></div><span class="chip">${mins}</span><span class="chev">›</span></a>`;
+  return `<div class="hero">
+    <div class="ring-wrap">${ring(overall(), 72, 8)}</div>
+    <div class="eyebrow" style="color:#fff;opacity:.8">${greeting()}, Jav</div>
+    <h1>Today's plan</h1><div class="sub">${dayLine} · about 2 hours</div>
+    <div class="hero-stats">
+      <div class="stat"><b>${st}</b><span>day streak</span></div>
+      <div class="stat"><b>${due}</b><span>due now</span></div>
+      <div class="stat"><b>${fresh}</b><span>not yet seen</span></div>
+    </div></div>
+  ${step('#/review', 'g1', '1', 'Recall', due ? `${due} card${due === 1 ? '' : 's'} ready to review` : 'Nothing due, nice work', '20 min')}
+  ${step(list.length === 1 ? '#/notes/' + encodeURIComponent(list[0].packId) : '#/products', 'g2', '2', 'New material', 'Read the summary notes', '60 min')}
+  ${step('#/review?new=1', 'g3', '3', 'Quiz', fresh ? `${fresh} new question${fresh === 1 ? '' : 's'}` : 'All questions seen', '30 min')}
+  ${step('#/#mistakes', 'g4', '4', 'Check mistakes', mistakes.length ? `${mistakes.length} from the last 3 days` : 'No recent mistakes', '10 min')}
+  <h2>Your products</h2>
+  ${list.map(productTile).join('')}
+  <h2 id="mistakes">Recent mistakes</h2>
+  ${mistakes.length ? mistakes.slice(0, 12).map(m => `<div class="card"><div class="eyebrow">${esc(m.p.product)}</div><div style="margin:4px 0 6px;font-weight:600">${esc(m.x.item.q)}</div>
+     <div class="answer" style="font-size:16px">${esc(answerText(m.x))}</div><div style="margin-top:8px">${ref(m.p, m.x.item)}</div></div>`).join('')
+    : '<div class="card flat muted">No mistakes in the last 3 days. Keep it up.</div>'}`;
 };
-function answerText(x) { return x.kind === 'quiz' ? 'Answer: ' + x.item.options[x.item.answer] : 'Answer: ' + x.item.a; }
+function productTile(p) {
+  const [fd, ft] = factsDone(p);
+  return `<a class="card ptile" style="--cat:${catVar(p)}" href="#/product/${encodeURIComponent(p.packId)}">
+    <div class="meta"><span class="cat-badge">${esc(p.category || 'Product')}</span><b>${esc(p.product)}</b>
+    <span class="small muted">${fd} of ${ft} critical facts · v${esc(p.packVersion)}${checkedInfo(p) ? '' : ' · not checked'}</span></div>
+    ${ring(mastery(p), 58, 6)}</a>`;
+}
+function answerText(x) { return x.kind === 'quiz' ? x.item.options[x.item.answer] : x.item.a; }
+
+views.products = () => {
+  const list = packList();
+  return `<div class="eyebrow">Library</div><h1>Products</h1>
+    ${list.length ? list.map(productTile).join('') : '<div class="card flat">No packs yet. <a href="#/manage">Import one</a>.</div>'}`;
+};
 
 views.product = (id) => {
   const p = packs[id]; if (!p) return notFound();
   const [fd, ft] = factsDone(p);
   const gaps = p.gaps || [];
-  return `<h1>${esc(p.product)}</h1>
-  <p class="muted">${esc(p.insurer || '')}${p.category ? ' · ' + esc(p.category) : ''} · Pack v${esc(p.packVersion)}</p>
+  const e = encodeURIComponent(id);
+  return `<div style="--cat:${catVar(p)}">${backLink('#/products', 'Products')}
+  <span class="cat-badge">${esc(p.category || 'Product')}</span>
+  <h1>${esc(p.product)}</h1><div class="muted">${esc(p.insurer || '')} · Pack v${esc(p.packVersion)}</div>
   ${checkBanner(p)}
-  ${p.scope ? `<div class="banner warn">Scope: ${esc(p.scope)}</div>` : ''}
-  <div class="card"><div class="row spread"><b>Mastery</b><span>${mastery(p)}%</span></div>
-    <div class="bar"><span style="width:${mastery(p)}%"></span></div>
-    <p class="small">Critical facts known (3 right in a row): ${fd} of ${ft}</p></div>
+  <div class="card row" style="flex-wrap:nowrap">${ring(mastery(p), 84, 9)}
+    <div style="flex:1"><b>Mastery</b><div class="small muted" style="margin-bottom:8px">Critical facts known: ${fd} of ${ft}</div>
+    <div class="bar"><span style="width:${ft ? Math.round(100 * fd / ft) : 0}%"></span></div></div></div>
   <div class="grid2">
-    <a class="btn" href="#/notes/${encodeURIComponent(id)}">Summary notes</a>
-    <a class="btn" href="#/facts/${encodeURIComponent(id)}">Critical facts</a>
-    <a class="btn" href="#/review?pack=${encodeURIComponent(id)}">Quiz this product</a>
-    <a class="btn" href="#/notes/${encodeURIComponent(id)}#gaps">Open gaps (${gaps.length})</a>
+    <a class="btn tile-btn" href="#/notes/${e}"><span class="ti">📖</span>Summary notes<small>${(p.notes || []).length} topics</small></a>
+    <a class="btn tile-btn" href="#/facts/${e}"><span class="ti">🛡️</span>Critical facts<small>${ft} must-knows</small></a>
+    <a class="btn tile-btn" href="#/review?pack=${e}"><span class="ti">🎯</span>Quiz<small>${allItems(p).length} cards</small></a>
+    <a class="btn tile-btn" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length} flagged</small></a>
   </div>
+  ${p.scope ? `<div class="banner warn"><span>ℹ︎</span><span>${esc(p.scope)}</span></div>` : ''}
   <h2>Sources</h2>
-  ${(p.sources || []).map(s => `<div class="card"><b>${esc(s.title)}</b><br><span class="small muted">${esc([s.version, s.date, s.pages ? s.pages + ' pages' : '', s.pageNote].filter(Boolean).join(' · '))}</span></div>`).join('')}`;
+  ${(p.sources || []).map(s => `<div class="card flat"><b>${esc(s.title)}</b><div class="small muted">${esc([s.version, s.date, s.pages ? s.pages + ' pages' : '', s.pageNote].filter(Boolean).join(' · '))}</div></div>`).join('')}
+  </div>`;
 };
 
 views.notes = (id) => {
   const p = packs[id]; if (!p) return notFound();
   const gaps = p.gaps || [];
-  return `<p><a href="#/product/${encodeURIComponent(id)}">← ${esc(p.product)}</a></p><h1>Summary notes</h1>${checkBanner(p)}
-  ${(p.notes || []).map(n => `<div class="card" id="n-${esc(n.id)}"><h3>${esc(n.title)}</h3><ul class="notes">
+  return `<div style="--cat:${catVar(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
+  <div class="eyebrow">Summary notes</div><h1>${esc(p.product)}</h1>${checkBanner(p)}
+  <nav class="toc">${(p.notes || []).map(n => `<a href="#/notes/${encodeURIComponent(id)}#n-${esc(n.id)}">${esc(n.title)}</a>`).join('')}<a href="#/notes/${encodeURIComponent(id)}#gaps">Gaps</a></nav>
+  ${(p.notes || []).map(n => `<section class="card" id="n-${esc(n.id)}"><h3>${esc(n.title)}</h3><ul class="notes">
     ${n.lines.map(l => l.gap ? `<li><span class="gap">GAP</span> ${esc(l.t)}</li>` : `<li>${esc(l.t)} ${ref(p, l)}</li>`).join('')}
-    </ul>${n.table ? tableHtml(p, n.table) : ''}</div>`).join('')}
+    </ul>${n.table ? tableHtml(p, n.table) : ''}</section>`).join('')}
   <h2 id="gaps">Open gaps and flags</h2>
-  ${gaps.length ? gaps.map(g => `<div class="card"><span class="gap">GAP</span> ${esc(g.t)} ${ref(p, g)}</div>`).join('') : '<p class="muted">None recorded.</p>'}`;
+  ${gaps.length ? gaps.map(g => `<div class="banner warn"><span class="gap">GAP</span><span>${esc(g.t)} ${ref(p, g)}</span></div>`).join('') : '<p class="muted">None recorded.</p>'}
+  <a class="btn primary block" href="#/review?pack=${encodeURIComponent(id)}">Test yourself on this product</a></div>`;
 };
 function tableHtml(p, t) {
   return `<div class="scroll"><table><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
     ${t.rows.map(r => `<tr>${r.map((c, i) => i === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}
-    </tbody></table></div><p>${ref(p, t)}</p>`;
+    </tbody></table></div><div>${ref(p, t)}</div>`;
 }
 
+const CAT_ICON = { exclusions: '🚫', charges: '💲', guarantees: '✅', risks: '⚠️' };
 views.facts = (id) => {
   const p = packs[id]; if (!p) return notFound();
+  const [fd, ft] = factsDone(p);
   const rows = FACT_CATS.map(cat => {
     const fs = (p.facts || []).filter(f => f.cat === cat);
-    if (!fs.length) return `<tr><th>${cap(cat)}</th><td colspan="2"><span class="gap">GAP</span> <span class="small">No ${cat} facts in this pack yet</span></td></tr>`;
-    const dots = fs.map(f => { const s = state(cardKey(p, f.id)).streak; return '✓'.repeat(Math.min(3, s)) + '·'.repeat(Math.max(0, 3 - s)); }).join('  ');
-    return `<tr><th>${cap(cat)}</th><td>${fs.length} fact${fs.length === 1 ? '' : 's'}</td><td class="dots">${dots}</td></tr>`;
+    if (!fs.length) return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small><span class="gap">GAP</span> none in this pack yet</small></div></div>`;
+    const known = fs.filter(f => state(cardKey(p, f.id)).streak >= 3).length;
+    const pips = fs.map(f => { const s = Math.min(3, state(cardKey(p, f.id)).streak); return `<span class="pip ${s ? 'p' + s : ''}"></span>`; }).join('');
+    return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small>${known} of ${fs.length} known</small></div><div class="pips">${pips}</div></div>`;
   }).join('');
-  return `<p><a href="#/product/${encodeURIComponent(id)}">← ${esc(p.product)}</a></p><h1>Critical facts</h1>
-  <p class="muted small">Each fact is learned when you get it right 3 times in a row.</p>
-  <div class="card scroll"><table>${rows}</table></div>
-  <a class="btn primary block" href="#/review?pack=${encodeURIComponent(id)}&facts=1">Drill critical facts</a>`;
+  return `<div style="--cat:${catVar(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
+  <div class="eyebrow">Critical facts</div><h1>Must-knows</h1>
+  <p class="muted">A fact counts as known after 3 right answers in a row. Each square is one fact.</p>
+  <div class="card row" style="flex-wrap:nowrap">${ring(ft ? Math.round(100 * fd / ft) : 0, 70, 8, `${fd}/${ft}`)}<div><b>${fd} of ${ft} known</b><div class="small muted">Exclusions, charges, guarantees and risks</div></div></div>
+  <div class="card">${rows}</div>
+  <a class="btn primary block" href="#/review?pack=${encodeURIComponent(id)}&facts=1">Drill critical facts</a></div>`;
 };
 const cap = s => s[0].toUpperCase() + s.slice(1);
 
@@ -194,40 +273,48 @@ function buildSession(params) {
   for (let i = queue.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [queue[i], queue[j]] = [queue[j], queue[i]]; }
   return { queue: queue.slice(0, 40), i: 0, right: 0, stage: 'think', picked: null };
 }
-views.review = (_, params) => {
-  session = buildSession(params);
-  return renderCard();
-};
+views.review = (_, params) => { session = buildSession(params); return renderCard(); };
 function renderCard() {
   const s = session;
-  if (!s.queue.length) return `<h1>Review</h1><div class="card"><p>Nothing due right now.</p><a class="btn" href="#/">Back to Today</a></div>`;
-  if (s.i >= s.queue.length) return `<h1>Done</h1><div class="card"><p>${s.right} of ${s.queue.length} right.</p><a class="btn primary" href="#/">Back to Today</a></div>`;
+  if (!s.queue.length) return `<div class="card done"><div style="font-size:52px">🌿</div><h1>All caught up</h1>
+    <p class="muted">Nothing is due right now. Read some notes or try new questions.</p>
+    <a class="btn primary block" href="#/review?new=1">Try new questions</a><a class="btn block ghost" href="#/">Back to Today</a></div>`;
+  if (s.i >= s.queue.length) {
+    const pct = Math.round(100 * s.right / s.queue.length);
+    if (pct >= 70) setTimeout(confetti, 50);
+    return `<div class="card done">${ring(pct, 120, 12)}<h1>${pct >= 90 ? 'Outstanding!' : pct >= 70 ? 'Great session' : pct >= 40 ? 'Good effort' : 'Keep going'}</h1>
+      <p class="muted">${s.right} of ${s.queue.length} right. Missed cards will come back sooner.</p>
+      <a class="btn primary block" href="#/">Back to Today</a></div>`;
+  }
   const { p, x } = s.queue[s.i]; const it = x.item;
-  const head = `<div class="row spread small muted"><span>${s.i + 1} of ${s.queue.length} · ${esc(p.product)}</span><span class="pill">${x.kind === 'fact' ? 'Critical: ' + esc(it.cat) : 'Quiz'}</span></div>`;
-  let body = `<h2>${esc(it.q)}</h2>`;
+  const pct = Math.round(100 * s.i / s.queue.length);
+  let body = `<div class="row spread"><span class="cat-badge" style="--cat:${catVar(p)}">${esc(p.product)}</span>
+    <span class="chip">${x.kind === 'fact' ? CAT_ICON[it.cat] + ' ' + esc(cap(it.cat)) : 'Quiz'}</span></div>
+    <h2>${esc(it.q)}</h2>`;
   if (s.stage === 'think') {
-    body += `<p class="muted">Answer in your head first.</p><button class="btn primary block" data-act="reveal">${x.kind === 'quiz' ? 'Show options' : 'Show answer'}</button>`;
+    body += `<div class="think">💭 Answer in your head first</div><button class="btn primary block" data-act="reveal">${x.kind === 'quiz' ? 'Show options' : 'Show answer'}</button>`;
   } else if (x.kind === 'quiz' && s.stage === 'options') {
-    body += it.options.map((o, i) => `<button class="btn opt" data-act="pick" data-i="${i}">${String.fromCharCode(65 + i)}) ${esc(o)}</button>`).join('');
+    body += it.options.map((o, i) => `<button class="opt" data-act="pick" data-i="${i}"><span class="lt">${String.fromCharCode(65 + i)}</span>${esc(o)}</button>`).join('');
   } else if (x.kind === 'quiz' && s.stage === 'answered') {
     const ok = s.picked === it.answer;
-    body += it.options.map((o, i) => `<div class="btn opt ${i === it.answer ? 'right' : i === s.picked ? 'wrong' : ''}">${String.fromCharCode(65 + i)}) ${esc(o)}</div>`).join('');
-    body += `<div class="banner ${ok ? 'good' : 'bad'}">${ok ? 'Correct.' : 'Not quite.'} ${esc(it.explain || '')} ${ref(p, it)}</div>`;
+    body += it.options.map((o, i) => `<div class="opt ${i === it.answer ? 'right' : i === s.picked ? 'wrong' : 'dim'}"><span class="lt">${String.fromCharCode(65 + i)}</span>${esc(o)}</div>`).join('');
+    body += `<div class="feedback ${ok ? 'good' : 'bad'}">${ok ? '✓ Correct' : '✗ Not quite'}</div><p style="margin:4px 0 8px">${esc(it.explain || '')}</p>${ref(p, it)}`;
     body += ok ? confButtons() : `<button class="btn primary block" data-act="next">Next</button>`;
   } else if (x.kind === 'fact' && s.stage === 'options') {
-    body += `<div class="card"><b>${esc(it.a)}</b><br>${ref(p, it)}</div>
-      <p class="muted small">Did your answer match?</p>
-      <div class="grid2"><button class="btn" data-act="self" data-ok="0">No, I missed it</button><button class="btn" data-act="self" data-ok="1">Yes, I had it</button></div>`;
+    body += `<div class="answer">${esc(it.a)}</div><div style="margin:8px 0 14px">${ref(p, it)}</div>
+      <p class="muted small" style="text-align:center">Did your answer match?</p>
+      <div class="grid2"><button class="btn" data-act="self" data-ok="0">✗ Missed it</button><button class="btn primary" data-act="self" data-ok="1">✓ Got it</button></div>`;
   } else if (x.kind === 'fact' && s.stage === 'answered') {
-    body += `<div class="card"><b>${esc(it.a)}</b><br>${ref(p, it)}</div>` + confButtons();
+    body += `<div class="answer">${esc(it.a)}</div><div style="margin:8px 0">${ref(p, it)}</div>` + confButtons();
   }
-  return head + `<div class="card">${body}</div>`;
+  return `<div class="qtop"><a href="#/" aria-label="Close">✕</a><div class="bar"><span style="width:${pct}%"></span></div>
+    <span class="small muted">${s.i + 1}/${s.queue.length}</span></div><div class="card qcard">${body}</div>`;
 }
 function confButtons() {
-  return `<p class="muted small">How sure were you?</p><div class="grid2">
-    <button class="btn" data-act="conf" data-c="guessed">Guessed</button>
-    <button class="btn" data-act="conf" data-c="unsure">Unsure</button>
-    <button class="btn" data-act="conf" data-c="knew">Knew it</button></div>`;
+  return `<p class="muted small" style="text-align:center;margin:16px 0 8px">How sure were you?</p><div class="conf">
+    <button class="btn" data-act="conf" data-c="guessed"><i>🎲</i>Guessed</button>
+    <button class="btn" data-act="conf" data-c="unsure"><i>🤔</i>Unsure</button>
+    <button class="btn" data-act="conf" data-c="knew"><i>💪</i>Knew it</button></div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || !session) return;
@@ -249,14 +336,17 @@ views.search = (_, params) => {
   setTimeout(() => {
     const inp = $('#q'); if (!inp) return;
     inp.addEventListener('input', () => { history.replaceState(null, '', '#/search?q=' + encodeURIComponent(inp.value)); $('#results').innerHTML = searchResults(inp.value); });
-    if (!q) inp.focus();
   });
-  return `<h1>Search</h1><input id="q" type="search" placeholder="e.g. deductible, foreigner, co-insurance" value="${esc(q)}" autocomplete="off">
-    <div id="results">${searchResults(q)}</div>`;
+  const ideas = ['deductible', 'co-insurance', 'foreigner', 'pregnancy', 'overseas', 'grace period'];
+  return `<div class="eyebrow">Find anything</div><h1>Search</h1>
+    <div class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+    <input id="q" type="search" placeholder="Search notes, facts and answers" value="${esc(q)}" autocomplete="off"></div>
+    <div id="results">${searchResults(q)}</div>
+    ${q ? '' : `<div class="chips">${ideas.map(t => `<a class="chip" href="#/search?q=${encodeURIComponent(t)}">${t}</a>`).join('')}</div>`}`;
 };
 function searchResults(q) {
   const terms = q.toLowerCase().split(/\s+/).filter(t => t.length > 1);
-  if (!terms.length) return '<p class="muted">Searches notes, critical facts and quiz answers in every pack on this device.</p>';
+  if (!terms.length) return '<p class="muted small">Works offline across every pack on this device. Try:</p>';
   const hits = [];
   const test = s => { const l = s.toLowerCase(); return terms.every(t => l.includes(t)); };
   for (const p of packList()) {
@@ -265,35 +355,36 @@ function searchResults(q) {
     (p.quiz || []).forEach(x => { const a = x.options[x.answer]; if (test(x.q + ' ' + a + ' ' + (x.explain || ''))) hits.push({ p, text: x.q + ' Answer: ' + a, where: 'Quiz', item: x }); });
     (p.gaps || []).forEach(g => { if (test(g.t)) hits.push({ p, text: g.t, where: 'Gap', item: g, gap: true }); });
   }
-  if (!hits.length) return `<p class="muted">No matches for “${esc(q)}”.</p>`;
+  if (!hits.length) return `<div class="card flat muted">No matches for “${esc(q)}”.</div>`;
   const hl = s => { let h = esc(s); for (const t of terms) h = h.replace(new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'), '<mark>$1</mark>'); return h; };
   return `<p class="small muted">${hits.length} result${hits.length === 1 ? '' : 's'}</p>` + hits.slice(0, 60).map(h =>
-    `<div class="card"><div class="small muted">${esc(h.p.product)} · ${esc(h.where)}</div>${h.gap ? '<span class="gap">GAP</span> ' : ''}${hl(h.text)} ${ref(h.p, h.item)}</div>`).join('');
+    `<div class="card" style="--cat:${catVar(h.p)}"><div class="row spread"><span class="cat-badge">${esc(h.p.product)}</span><span class="small muted">${esc(h.where)}</span></div>
+     <div style="margin-top:6px">${h.gap ? '<span class="gap">GAP</span> ' : ''}${hl(h.text)} ${ref(h.p, h.item)}</div></div>`).join('');
 }
 
-/* ---------- manage: packs, sign-off, progress backup ---------- */
+/* ---------- manage ---------- */
 views.manage = () => {
   const list = packList();
   setTimeout(bindManage);
-  return `<h1>Manage</h1>
+  return `<div class="eyebrow">Settings</div><h1>Manage</h1>
   <h2>Lesson packs</h2>
-  ${list.length ? list.map(p => { const c = checkedInfo(p); return `<div class="card">
-    <div class="row spread"><b>${esc(p.product)}</b><span class="small muted">v${esc(p.packVersion)}</span></div>
-    <div class="small muted">${allItems(p).length} cards · ${(p.gaps || []).length} gaps · ${mastery(p)}% mastered</div>
-    <div class="banner ${c ? 'good' : 'warn'}">${c ? 'Checked by you on ' + esc(c.date) : 'Not yet checked'}</div>
+  ${list.map(p => { const c = checkedInfo(p); return `<div class="card" style="--cat:${catVar(p)}">
+    <div class="row spread"><div><span class="cat-badge">${esc(p.category || 'Product')}</span><div style="font-weight:700;font-size:18px">${esc(p.product)}</div>
+    <div class="small muted">v${esc(p.packVersion)} · ${allItems(p).length} cards · ${(p.gaps || []).length} gaps</div></div>${ring(mastery(p), 52, 6)}</div>
+    <div class="banner ${c ? 'good' : 'warn'}">${c ? '✓ Checked by you on ' + esc(c.date) : '⚠︎ Not yet checked against the source'}</div>
     <div class="row">
-      ${c ? '' : `<button class="btn" data-m="check" data-id="${esc(p.packId)}">I have checked this pack</button>`}
-      <button class="btn" data-m="remove" data-id="${esc(p.packId)}">Remove</button>
-    </div></div>`; }).join('') : '<p class="muted">No packs yet.</p>'}
-  <label class="btn primary block">Import lesson pack (.json)<input type="file" id="packFile" accept=".json,application/json" hidden></label>
+      ${c ? '' : `<button class="btn primary" data-m="check" data-id="${esc(p.packId)}">I have checked this pack</button>`}
+      <button class="btn ghost" data-m="remove" data-id="${esc(p.packId)}">Remove</button>
+    </div></div>`; }).join('') || '<div class="card flat muted">No packs yet.</div>'}
+  <label class="btn primary block">＋ Import lesson pack (.json)<input type="file" id="packFile" accept=".json,application/json" hidden></label>
   <h2>Progress backup</h2>
-  <p class="small muted">Progress stays on this device. Use one main device for quizzes. Last saved: ${esc(prog.updated ? prog.updated.replace('T', ' ').slice(0, 16) : 'never')}</p>
-  <button class="btn block" data-m="export">Export progress file</button>
-  <label class="btn block">Import progress file (replaces this device's progress)<input type="file" id="progFile" accept=".json,application/json" hidden></label>
+  <div class="card"><p class="small muted" style="margin-top:0">Progress stays on this device. Use one main device for quizzes. Last saved: ${esc(prog.updated ? prog.updated.replace('T', ' ').slice(0, 16) : 'never')}</p>
+  <button class="btn block" data-m="export">⬇︎ Export progress file</button>
+  <label class="btn block ghost">⬆︎ Import progress file (replaces this device's progress)<input type="file" id="progFile" accept=".json,application/json" hidden></label></div>
   <h2>About</h2>
   <p class="small muted">App version ${APP_VERSION}. Works offline after the first visit. Keep a strong passcode and auto-lock on this device.</p>`;
 };
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 let pendingConfirm = null;
 function bindManage() {
   const pf = $('#packFile'); if (!pf) return;
@@ -350,7 +441,7 @@ function route() {
   if (name !== 'manage') pendingConfirm = null;
   if (name !== 'review') session = null;
   $('#view').innerHTML = fn(parts[1], params);
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (['search', 'manage'].includes(name) ? name : 'home')));
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (['search', 'manage'].includes(name) ? name : ['products', 'product', 'notes', 'facts'].includes(name) ? 'products' : 'home')));
   const target = anchor && document.getElementById(anchor);
   if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
 }
