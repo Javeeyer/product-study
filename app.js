@@ -140,7 +140,7 @@ const views = {};
 views.home = () => {
   const list = packList();
   if (!list.length) {
-    return `<div class="hero"><div class="eyebrow" style="color:#fff;opacity:.8">${greeting()}</div><h1>Let's get you set up</h1>
+    return `<div class="hero"><div class="eyebrow">${greeting()}</div><h1>Let's get you set up</h1>
       <div class="sub">Import a checked lesson pack to start studying offline.</div></div>
       <a class="btn primary block" href="#/manage">Import a lesson pack</a>`;
   }
@@ -156,21 +156,24 @@ views.home = () => {
     const s = prog.cards[k]; if (s && s.lastWrong && s.lastWrong >= recent) mistakes.push({ p, x });
   }
   const st = streak();
-  const step = (href, g, n, title, sub, mins) => `<a class="card step" href="${href}"><div class="ico ${g}">${n}</div>
-    <div class="txt"><b>${title}</b><span>${sub}</span></div><span class="chip">${mins}</span><span class="chev">›</span></a>`;
+  const step = (href, g, icon, title, sub, mins) => `<a class="rtile ${g}" href="${href}"><div class="rt-top"><span class="rt-ico">${icon}</span><span class="rt-min">${mins}</span></div>
+    <b>${title}</b><span>${sub}</span></a>`;
   return `<div class="hero">
-    <div class="ring-wrap">${ring(overall(), 72, 8)}</div>
-    <div class="eyebrow" style="color:#fff;opacity:.8">${greeting()}, Jav</div>
+    <div class="ring-wrap">${ring(overall(), 76, 8)}</div>
+    <div class="eyebrow">${greeting()}, Jav</div>
     <h1>Today's plan</h1><div class="sub">${dayLine} · about 2 hours</div>
     <div class="hero-stats">
-      <div class="stat"><b>${st}</b><span>day streak</span></div>
+      <div class="stat"><b>🔥 ${st}</b><span>day streak</span></div>
       <div class="stat"><b>${due}</b><span>due now</span></div>
       <div class="stat"><b>${fresh}</b><span>not yet seen</span></div>
     </div></div>
-  ${step('#/review', 'g1', '1', 'Recall', due ? `${due} card${due === 1 ? '' : 's'} ready to review` : 'Nothing due, nice work', '20 min')}
-  ${step(list.length === 1 ? '#/notes/' + encodeURIComponent(list[0].packId) : '#/products', 'g2', '2', 'New material', 'Read the summary notes', '60 min')}
-  ${step('#/review?new=1', 'g3', '3', 'Quiz', fresh ? `${fresh} new question${fresh === 1 ? '' : 's'}` : 'All questions seen', '30 min')}
-  ${step('#/#mistakes', 'g4', '4', 'Check mistakes', mistakes.length ? `${mistakes.length} from the last 3 days` : 'No recent mistakes', '10 min')}
+  <h2>Your routine</h2>
+  <div class="rgrid">
+  ${step('#/review', 'g1', '🧠', '1 · Recall', due ? `${due} card${due === 1 ? '' : 's'} due` : 'All caught up', '20 min')}
+  ${step(list.length === 1 ? '#/notes/' + encodeURIComponent(list[0].packId) : '#/products', 'g2', '📖', '2 · Learn', 'Summary notes', '60 min')}
+  ${step('#/review?new=1', 'g3', '🎯', '3 · Quiz', fresh ? `${fresh} new` : 'All seen', '30 min')}
+  ${step('#/#mistakes', 'g4', '🔁', '4 · Mistakes', mistakes.length ? `${mistakes.length} to review` : 'None lately', '10 min')}
+  </div>
   <h2>Your products</h2>
   ${list.map(productTile).join('')}
   <h2 id="mistakes">Recent mistakes</h2>
@@ -206,10 +209,10 @@ views.product = (id) => {
     <div style="flex:1"><b>Mastery</b><div class="small muted" style="margin-bottom:8px">Critical facts known: ${fd} of ${ft}</div>
     <div class="bar"><span style="width:${ft ? Math.round(100 * fd / ft) : 0}%"></span></div></div></div>
   <div class="grid2">
-    <a class="btn tile-btn" href="#/notes/${e}"><span class="ti">📖</span>Summary notes<small>${(p.notes || []).length} topics</small></a>
-    <a class="btn tile-btn" href="#/facts/${e}"><span class="ti">🛡️</span>Critical facts<small>${ft} must-knows</small></a>
-    <a class="btn tile-btn" href="#/review?pack=${e}"><span class="ti">🎯</span>Quiz<small>${allItems(p).length} cards</small></a>
-    <a class="btn tile-btn" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length} flagged</small></a>
+    <a class="btn tile-btn t1" href="#/notes/${e}"><span class="ti">📖</span>Summary notes<small>${(p.notes || []).length} topics</small></a>
+    <a class="btn tile-btn t2" href="#/facts/${e}"><span class="ti">🛡️</span>Critical facts<small>${ft} must-knows</small></a>
+    <a class="btn tile-btn t3" href="#/review?pack=${e}"><span class="ti">🎯</span>Quiz<small>${allItems(p).length} cards</small></a>
+    <a class="btn tile-btn t4" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length} flagged</small></a>
   </div>
   ${p.scope ? `<div class="banner warn"><span>ℹ︎</span><span>${esc(p.scope)}</span></div>` : ''}
   <h2>Sources</h2>
@@ -227,7 +230,7 @@ views.notes = (id) => {
     ${n.lines.map(l => l.gap ? `<li><span class="gap">GAP</span> ${esc(l.t)}</li>` : `<li>${esc(l.t)} ${ref(p, l)}</li>`).join('')}
     </ul>${n.table ? tableHtml(p, n.table) : ''}</section>`).join('')}
   <h2 id="gaps">Open gaps and flags</h2>
-  ${gaps.length ? gaps.map(g => `<div class="banner warn"><span class="gap">GAP</span><span>${esc(g.t)} ${ref(p, g)}</span></div>`).join('') : '<p class="muted">None recorded.</p>'}
+  ${gaps.length ? gaps.map(g => `<div class="banner warn"><span class="gap">GAP</span><span class="reading">${esc(g.t)} ${ref(p, g)}</span></div>`).join('') : '<p class="muted">None recorded.</p>'}
   <a class="btn primary block" href="#/review?pack=${encodeURIComponent(id)}">Test yourself on this product</a></div>`;
 };
 function tableHtml(p, t) {
@@ -384,7 +387,7 @@ views.manage = () => {
   <h2>About</h2>
   <p class="small muted">App version ${APP_VERSION}. Works offline after the first visit. Keep a strong passcode and auto-lock on this device.</p>`;
 };
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 let pendingConfirm = null;
 function bindManage() {
   const pf = $('#packFile'); if (!pf) return;

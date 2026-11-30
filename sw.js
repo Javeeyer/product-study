@@ -1,5 +1,5 @@
 // Cache-first service worker so the app opens with no network.
-const CACHE = 'product-study-0.2.0';
+const CACHE = 'product-study-0.3.0';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
