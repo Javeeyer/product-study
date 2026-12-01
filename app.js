@@ -39,16 +39,20 @@ function alertBox(msg, kind = 'bad') {
 }
 function cardKey(pack, id) { return pack.packId + ':' + id; }
 function state(k) { return prog.cards[k] || { box: 0, due: null, streak: 0, seen: 0, right: 0, wrong: 0, lastWrong: null }; }
-function allItems(pack) {
-  return [...(pack.facts || []).map(f => ({ kind: 'fact', item: f })), ...(pack.quiz || []).map(q => ({ kind: 'quiz', item: q }))];
+/* Riders sit inside their main plan's pack (pack.riders). Each rider has its own notes, facts, quiz and gaps. */
+function riders(pack) { return Array.isArray(pack.riders) ? pack.riders : []; }
+function unitItems(u, rider) {
+  return [...(u.facts || []).map(f => ({ kind: 'fact', item: f, rider })), ...(u.quiz || []).map(q => ({ kind: 'quiz', item: q, rider }))];
 }
+function allItems(pack) { return [...unitItems(pack, null), ...riders(pack).flatMap(r => unitItems(r, r))]; }
+function allFacts(pack) { return [...(pack.facts || []), ...riders(pack).flatMap(r => r.facts || [])]; }
 function mastery(pack) {
   const items = allItems(pack); if (!items.length) return 0;
   const sum = items.reduce((a, x) => a + state(cardKey(pack, x.item.id)).box, 0);
   return Math.round(100 * sum / (items.length * MAX_BOX));
 }
-function factsDone(pack) {
-  const f = pack.facts || []; return [f.filter(x => state(cardKey(pack, x.id)).streak >= 3).length, f.length];
+function factsDone(pack, unit) {
+  const f = unit ? unit.facts || [] : allFacts(pack); return [f.filter(x => state(cardKey(pack, x.id)).streak >= 3).length, f.length];
 }
 function isDue(k) { const s = prog.cards[k]; if (!s || !s.due) return false; return s.due <= dayStr(today()); }
 function isNew(k) { return !prog.cards[k]; }
@@ -85,10 +89,16 @@ function validatePack(p) {
   const srcIds = new Set(p.sources.map(s => s.id));
   const bad = [];
   const need = (it, where) => { if (!it.src || !srcIds.has(it.src) || !it.p) bad.push(where + ' ' + (it.id || '?')); };
-  (p.notes || []).forEach(n => (n.lines || []).forEach((l, i) => { if (!l.gap) need(l, 'note ' + n.id + ' line ' + (i + 1)); }));
-  (p.facts || []).forEach(f => { need(f, 'fact'); if (!FACT_CATS.includes(f.cat)) bad.push('fact ' + f.id + ' bad category'); if (f.options && !f.options[f.answer]) bad.push('fact ' + f.id + ' answer'); });
-  (p.quiz || []).forEach(q => { need(q, 'quiz'); if (!Array.isArray(q.options) || q.answer == null || !q.options[q.answer]) bad.push('quiz ' + q.id + ' answer'); });
-  const ids = [...(p.facts || []), ...(p.quiz || [])].map(x => x.id);
+  if (p.riders != null && !Array.isArray(p.riders)) errs.push('riders must be a list');
+  for (const u of [p, ...(Array.isArray(p.riders) ? p.riders : [])]) {
+    if (u !== p && (!u.id || !u.name)) bad.push('rider without id or name');
+    (u.notes || []).forEach(n => (n.lines || []).forEach((l, i) => { if (!l.gap) need(l, 'note ' + n.id + ' line ' + (i + 1)); }));
+    (u.facts || []).forEach(f => { need(f, 'fact'); if (!FACT_CATS.includes(f.cat)) bad.push('fact ' + f.id + ' bad category'); if (f.options && !f.options[f.answer]) bad.push('fact ' + f.id + ' answer'); });
+    (u.quiz || []).forEach(q => { need(q, 'quiz'); if (!Array.isArray(q.options) || q.answer == null || !q.options[q.answer]) bad.push('quiz ' + q.id + ' answer'); });
+    (u.gaps || []).forEach(g => { if (g.src && !srcIds.has(g.src)) bad.push('gap with unknown source'); });
+  }
+  const rids = riders(p).map(r => r.id); if (new Set(rids).size !== rids.length) bad.push('duplicate rider ids');
+  const ids = allItems(p).map(x => x.item.id);
   if (new Set(ids).size !== ids.length) bad.push('duplicate card ids');
   if (bad.length) errs.push('Rejected: these items lack a valid source page or answer: ' + bad.slice(0, 8).join('; ') + (bad.length > 8 ? '…' : ''));
   return { errs };
@@ -200,7 +210,7 @@ views.home = () => {
   <h2>Your products</h2>
   ${list.map(productTile).join('')}
   <h2 id="mistakes">Recent mistakes</h2>
-  ${mistakes.length ? mistakes.slice(0, 12).map(m => `<div class="card"><div class="eyebrow">${esc(m.p.product)}</div><div style="margin:4px 0 6px;font-weight:600">${esc(m.x.item.q)}</div>
+  ${mistakes.length ? mistakes.slice(0, 12).map(m => `<div class="card"><div class="eyebrow">${esc(m.p.product)}${m.x.rider ? ' · ' + esc(m.x.rider.name) : ''}</div><div style="margin:4px 0 6px;font-weight:600">${esc(m.x.item.q)}</div>
      <div class="answer" style="font-size:16px">${esc(answerText(m.x))}</div><div style="margin-top:8px">${ref(m.p, m.x.item)}</div></div>`).join('')
     : '<div class="card flat muted">No mistakes in the last 3 days. Keep it up.</div>'}`;
 };
@@ -209,7 +219,7 @@ function productTile(p) {
   return `<a class="card ptile" style="${catStyle(c)}" href="#/product/${encodeURIComponent(p.packId)}">
     <div class="pt-ico">${catIcon(c, 28)}</div>
     <div class="meta"><span class="cat-badge">${esc(c.name)}</span><b>${esc(p.product)}</b>
-    <span class="small muted">${fd} of ${ft} critical facts · v${esc(p.packVersion)}${checkedInfo(p) ? '' : ' · not checked'}</span></div>
+    <span class="small muted">${riders(p).length ? riders(p).length + ' rider' + (riders(p).length === 1 ? '' : 's') + ' · ' : ''}${fd} of ${ft} critical facts · v${esc(p.packVersion)}${checkedInfo(p) ? '' : ' · not checked'}</span></div>
     ${ring(mastery(p), 56, 6)}</a>`;
 }
 function answerText(x) { return Array.isArray(x.item.options) ? x.item.options[x.item.answer] : x.item.a; }
@@ -242,25 +252,78 @@ views.product = (id) => {
     <a class="btn tile-btn cg" href="#/notes/${e}"><span class="ti">📖</span>Summary notes<small>${(p.notes || []).length} topics</small></a>
     <a class="btn tile-btn cg2" href="#/facts/${e}"><span class="ti">🛡️</span>Critical facts<small>${ft} must-knows</small></a>
     <a class="btn tile-btn cg3" href="#/review?pack=${e}"><span class="ti">🎯</span>Quiz<small>${allItems(p).length} cards</small></a>
-    <a class="btn tile-btn cg4" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length} flagged</small></a>
+    <a class="btn tile-btn cg4" href="#/notes/${e}#gaps"><span class="ti">⚠️</span>Open gaps<small>${gaps.length + riders(p).reduce((a, r) => a + (r.gaps || []).length, 0)} flagged</small></a>
   </div>
+  ${relatedHtml(p)}
+  ${riders(p).length ? `<h2>Riders</h2><p class="small muted" style="margin-top:-6px">Optional add-ons to ${esc(p.product)}. Each has its own notes, must-knows and quiz.</p>
+    ${riders(p).map(r => riderTile(p, r)).join('')}` : ''}
   ${p.scope ? `<div class="banner warn"><span>ℹ︎</span><span>${esc(p.scope)}</span></div>` : ''}
   <h2>Sources</h2>
   ${(p.sources || []).map(s => `<div class="card flat"><b>${esc(s.title)}</b><div class="small muted">${esc([s.version, s.date, s.pages ? s.pages + ' pages' : '', s.pageNote].filter(Boolean).join(' · '))}</div></div>`).join('')}
   </div>`;
 };
 
+/* pack.related: [{ packId, product, note }] links one product to another, e.g. a supplementary plan to its base plan. */
+function relatedHtml(p) {
+  const rel = Array.isArray(p.related) ? p.related : []; if (!rel.length) return '';
+  return `<h2>Linked plans</h2>${rel.map(x => { const t = packs[x.packId];
+    return t ? `<a class="card flat linked" href="#/product/${encodeURIComponent(x.packId)}"><b>🔗 ${esc(t.product)}</b><div class="small muted">${esc(x.note || '')}</div></a>`
+             : `<div class="card flat"><b>🔗 ${esc(x.product || x.packId)}</b><div class="small muted">${esc(x.note || '')} Import its pack to open it from here.</div></div>`; }).join('')}`;
+}
+function riderTile(p, r) {
+  const [fd, ft] = factsDone(p, r);
+  const items = unitItems(r, r); const pct = items.length ? Math.round(100 * items.reduce((a, x) => a + state(cardKey(p, x.item.id)).box, 0) / (items.length * MAX_BOX)) : 0;
+  return `<a class="card ptile rtile-sub" href="#/rider/${encodeURIComponent(p.packId)}?r=${encodeURIComponent(r.id)}">
+    <div class="pt-ico">🧩</div><div class="meta"><span class="cat-badge">Rider</span><b>${esc(r.name)}</b>
+    <span class="small muted">${(r.notes || []).length} topics · ${fd} of ${ft} critical facts · ${items.length} cards</span></div>${ring(pct, 52, 6)}</a>`;
+}
+function notesHtml(p, notes, base) {
+  return `<nav class="toc">${notes.map(n => `<a href="${base}#n-${esc(n.id)}">${esc(n.title)}</a>`).join('')}<a href="${base}#gaps">Gaps</a></nav>
+  ${notes.map(n => `<section class="card" id="n-${esc(n.id)}"><h3>${esc(n.title)}</h3><ul class="notes">
+    ${n.lines.map(l => l.gap ? `<li><span class="gap">GAP</span> ${esc(l.t)}</li>` : `<li>${esc(l.t)} ${ref(p, l)}</li>`).join('')}
+    </ul>${n.table ? tableHtml(p, n.table) : ''}</section>`).join('')}`;
+}
+function gapsHtml(p, gaps) {
+  return `<h2 id="gaps">Open gaps and flags</h2>
+  ${gaps.length ? gaps.map(g => `<div class="banner warn"><span class="gap">GAP</span><span class="reading">${esc(g.t)} ${ref(p, g)}</span></div>`).join('') : '<p class="muted">None recorded.</p>'}`;
+}
+function factRows(p, facts) {
+  return FACT_CATS.map(cat => {
+    const fs = facts.filter(f => f.cat === cat);
+    if (!fs.length) return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small><span class="gap">GAP</span> none yet</small></div></div>`;
+    const known = fs.filter(f => state(cardKey(p, f.id)).streak >= 3).length;
+    const pips = fs.map(f => { const s = Math.min(3, state(cardKey(p, f.id)).streak); return `<span class="pip ${s ? 'p' + s : ''}"></span>`; }).join('');
+    return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small>${known} of ${fs.length} known</small></div><div class="pips">${pips}</div></div>`;
+  }).join('');
+}
+views.rider = (id, params) => {
+  const p = packs[id]; if (!p) return notFound();
+  const r = riders(p).find(x => x.id === params.r); if (!r) return notFound();
+  const [fd, ft] = factsDone(p, r);
+  const e = encodeURIComponent(id), re = encodeURIComponent(r.id);
+  const base = `#/rider/${e}?r=${re}`;
+  return `<div style="${catStyle(p)}">${backLink('#/product/' + e, p.product)}
+  <div class="cat-hero"><div class="ch-ico">🧩</div><div class="eyebrow">Rider of ${esc(p.product)}</div>
+  <h1>${esc(r.name)}</h1>${r.summary ? `<div class="sub">${esc(r.summary)}</div>` : ''}</div>
+  ${checkBanner(p)}
+  <div class="grid2">
+    <a class="btn tile-btn cg3" href="#/review?pack=${e}&rider=${re}"><span class="ti">🎯</span>Quiz this rider<small>${unitItems(r, r).length} cards</small></a>
+    <a class="btn tile-btn cg2" href="#/review?pack=${e}&rider=${re}&facts=1"><span class="ti">🛡️</span>Drill must-knows<small>${fd} of ${ft} known</small></a>
+  </div>
+  ${r.scope ? `<div class="banner warn"><span>ℹ︎</span><span>${esc(r.scope)}</span></div>` : ''}
+  <div class="eyebrow cat-eb" style="margin-top:18px">📖 Summary notes</div>
+  ${notesHtml(p, r.notes || [], base)}
+  <h2>Must-knows</h2><div class="card">${factRows(p, r.facts || [])}</div>
+  ${gapsHtml(p, r.gaps || [])}</div>`;
+};
 views.notes = (id) => {
   const p = packs[id]; if (!p) return notFound();
   const gaps = p.gaps || [];
   return `<div style="${catStyle(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
   <div class="eyebrow cat-eb">${catIcon(p, 16)} Summary notes</div><h1>${esc(p.product)}</h1>${checkBanner(p)}
-  <nav class="toc">${(p.notes || []).map(n => `<a href="#/notes/${encodeURIComponent(id)}#n-${esc(n.id)}">${esc(n.title)}</a>`).join('')}<a href="#/notes/${encodeURIComponent(id)}#gaps">Gaps</a></nav>
-  ${(p.notes || []).map(n => `<section class="card" id="n-${esc(n.id)}"><h3>${esc(n.title)}</h3><ul class="notes">
-    ${n.lines.map(l => l.gap ? `<li><span class="gap">GAP</span> ${esc(l.t)}</li>` : `<li>${esc(l.t)} ${ref(p, l)}</li>`).join('')}
-    </ul>${n.table ? tableHtml(p, n.table) : ''}</section>`).join('')}
-  <h2 id="gaps">Open gaps and flags</h2>
-  ${gaps.length ? gaps.map(g => `<div class="banner warn"><span class="gap">GAP</span><span class="reading">${esc(g.t)} ${ref(p, g)}</span></div>`).join('') : '<p class="muted">None recorded.</p>'}
+  ${notesHtml(p, p.notes || [], '#/notes/' + encodeURIComponent(id))}
+  ${riders(p).length ? `<h2>Riders</h2>${riders(p).map(r => riderTile(p, r)).join('')}` : ''}
+  ${gapsHtml(p, gaps)}
   <a class="btn primary block" href="#/review?pack=${encodeURIComponent(id)}">Test yourself on this product</a></div>`;
 };
 function tableHtml(p, t) {
@@ -273,17 +336,11 @@ const CAT_ICON = { exclusions: '🚫', charges: '💲', guarantees: '✅', risks
 views.facts = (id) => {
   const p = packs[id]; if (!p) return notFound();
   const [fd, ft] = factsDone(p);
-  const rows = FACT_CATS.map(cat => {
-    const fs = (p.facts || []).filter(f => f.cat === cat);
-    if (!fs.length) return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small><span class="gap">GAP</span> none in this pack yet</small></div></div>`;
-    const known = fs.filter(f => state(cardKey(p, f.id)).streak >= 3).length;
-    const pips = fs.map(f => { const s = Math.min(3, state(cardKey(p, f.id)).streak); return `<span class="pip ${s ? 'p' + s : ''}"></span>`; }).join('');
-    return `<div class="fact-row"><div class="name">${CAT_ICON[cat]} ${cap(cat)}<small>${known} of ${fs.length} known</small></div><div class="pips">${pips}</div></div>`;
-  }).join('');
+  const rows = factRows(p, p.facts || []) + riders(p).map(r => `<div class="eyebrow" style="margin:14px 0 4px">🧩 ${esc(r.name)}</div>${factRows(p, r.facts || [])}`).join('');
   return `<div style="${catStyle(p)}">${backLink('#/product/' + encodeURIComponent(id), p.product)}
   <div class="eyebrow cat-eb">${catIcon(p, 16)} Critical facts</div><h1>Must-knows</h1>
   <p class="muted">A fact counts as known after 3 right answers in a row. Each square is one fact.</p>
-  <div class="card row" style="flex-wrap:nowrap">${ring(ft ? Math.round(100 * fd / ft) : 0, 70, 8, `${fd}/${ft}`)}<div><b>${fd} of ${ft} known</b><div class="small muted">Exclusions, charges, guarantees and risks</div></div></div>
+  <div class="card row" style="flex-wrap:nowrap">${ring(ft ? Math.round(100 * fd / ft) : 0, 70, 8, `${fd}/${ft}`)}<div><b>${fd} of ${ft} known</b><div class="small muted">Exclusions, charges, guarantees and risks${riders(p).length ? ', main plan and riders' : ''}</div></div></div>
   <div class="card">${rows}</div>
   <a class="btn primary block" href="#/review?pack=${encodeURIComponent(id)}&facts=1">Drill critical facts</a></div>`;
 };
@@ -297,6 +354,7 @@ function buildSession(params) {
     if (params.pack && p.packId !== params.pack) continue;
     for (const x of allItems(p)) {
       if (params.facts && x.kind !== 'fact') continue;
+      if (params.rider && (!x.rider || x.rider.id !== params.rider)) continue;
       const k = cardKey(p, x.item.id);
       const pick = params.pack ? (params.facts ? state(k).streak < 3 || isDue(k) : true)
                  : params.new ? isNew(k) : isDue(k);
@@ -323,7 +381,7 @@ function renderCard() {
   const mcq = Array.isArray(it.options) && it.options[it.answer] != null;
   if (s.stage === 'think' && mcq) s.stage = 'options';
   const pct = Math.round(100 * s.i / s.queue.length);
-  let body = `<div class="row spread"><span class="cat-badge" style="${catStyle(p)}">${esc(p.product)}</span>
+  let body = `${x.rider ? `<div class="small muted" style="margin-bottom:4px">🧩 Rider: ${esc(x.rider.name)}</div>` : ''}<div class="row spread"><span class="cat-badge" style="${catStyle(p)}">${esc(p.product)}</span>
     <span class="chip">${x.kind === 'fact' ? CAT_ICON[it.cat] + ' ' + esc(cap(it.cat)) : 'Quiz'}</span></div>
     <h2>${esc(it.q)}</h2>`;
   if (s.stage === 'think') {
@@ -384,11 +442,12 @@ function searchResults(q) {
   if (!terms.length) return '<p class="muted small">Works offline across every pack on this device. Try:</p>';
   const hits = [];
   const test = s => { const l = s.toLowerCase(); return terms.every(t => l.includes(t)); };
-  for (const p of packList()) {
-    (p.notes || []).forEach(n => n.lines.forEach(l => { if (test(l.t + ' ' + n.title)) hits.push({ p, text: l.t, where: n.title, item: l, gap: l.gap }); }));
-    (p.facts || []).forEach(f => { if (test(f.q + ' ' + f.a)) hits.push({ p, text: f.q + ' ' + f.a, where: 'Critical fact', item: f }); });
-    (p.quiz || []).forEach(x => { const a = x.options[x.answer]; if (test(x.q + ' ' + a + ' ' + (x.explain || ''))) hits.push({ p, text: x.q + ' Answer: ' + a, where: 'Quiz', item: x }); });
-    (p.gaps || []).forEach(g => { if (test(g.t)) hits.push({ p, text: g.t, where: 'Gap', item: g, gap: true }); });
+  for (const p of packList()) for (const u of [p, ...riders(p)]) {
+    const pre = u === p ? '' : u.name + ' · ';
+    (u.notes || []).forEach(n => n.lines.forEach(l => { if (test(l.t + ' ' + n.title + ' ' + pre)) hits.push({ p, text: l.t, where: pre + n.title, item: l, gap: l.gap }); }));
+    (u.facts || []).forEach(f => { if (test(f.q + ' ' + f.a + ' ' + pre)) hits.push({ p, text: f.q + ' ' + f.a, where: pre + 'Critical fact', item: f }); });
+    (u.quiz || []).forEach(x => { const a = x.options[x.answer]; if (test(x.q + ' ' + a + ' ' + (x.explain || '') + ' ' + pre)) hits.push({ p, text: x.q + ' Answer: ' + a, where: pre + 'Quiz', item: x }); });
+    (u.gaps || []).forEach(g => { if (test(g.t + ' ' + pre)) hits.push({ p, text: g.t, where: pre + 'Gap', item: g, gap: true }); });
   }
   if (!hits.length) return `<div class="card flat muted">No matches for “${esc(q)}”.</div>`;
   const hl = s => { let h = esc(s); for (const t of terms) h = h.replace(new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'), '<mark>$1</mark>'); return h; };
@@ -405,7 +464,7 @@ views.manage = () => {
   <h2>Lesson packs</h2>
   ${list.map(p => { const c = checkedInfo(p); return `<div class="card" style="${catStyle(p)}">
     <div class="row spread"><div><span class="cat-badge">${esc(catOf(p).name)}</span><div style="font-weight:700;font-size:18px">${esc(p.product)}</div>
-    <div class="small muted">v${esc(p.packVersion)} · ${allItems(p).length} cards · ${(p.gaps || []).length} gaps</div></div>${ring(mastery(p), 52, 6)}</div>
+    <div class="small muted">v${esc(p.packVersion)} · ${riders(p).length ? riders(p).length + ' riders · ' : ''}${allItems(p).length} cards · ${(p.gaps || []).length + riders(p).reduce((a, r) => a + (r.gaps || []).length, 0)} gaps</div></div>${ring(mastery(p), 52, 6)}</div>
     <div class="banner ${c ? 'good' : 'warn'}">${c ? '✓ Checked by you on ' + esc(c.date) : '⚠︎ Not yet checked against the source'}</div>
     <div class="row">
       ${c ? '' : `<button class="btn primary" data-m="check" data-id="${esc(p.packId)}">I have checked this pack</button>`}
@@ -419,7 +478,7 @@ views.manage = () => {
   <h2>About</h2>
   <p class="small muted">App version ${APP_VERSION}. Works offline after the first visit. Keep a strong passcode and auto-lock on this device.</p>`;
 };
-const APP_VERSION = '0.5.1';
+const APP_VERSION = '0.6.0';
 let pendingConfirm = null;
 function bindManage() {
   const pf = $('#packFile'); if (!pf) return;
@@ -488,7 +547,7 @@ function route() {
   if (name !== 'review') session = null;
   $('#view').innerHTML = fn(parts[1], params);
   animateIn();
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (['search', 'manage'].includes(name) ? name : ['products', 'product', 'notes', 'facts'].includes(name) ? 'products' : 'home')));
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (['search', 'manage'].includes(name) ? name : ['products', 'product', 'notes', 'facts', 'rider'].includes(name) ? 'products' : 'home')));
   const target = anchor && document.getElementById(anchor);
   if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
 }
