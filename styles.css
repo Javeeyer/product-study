@@ -317,3 +317,6 @@ section.card table { font-size: 16px; }
 .notes li::before { background: linear-gradient(140deg, var(--cg1, #7b2ff7), var(--cg2, #f107a3)); }
 section.card { border-top: 4px solid transparent; background: linear-gradient(var(--card), var(--card)) padding-box, linear-gradient(90deg, var(--cg1, #7b2ff7), var(--cg2, #f107a3)) border-box; }
 .toc a:active { background: linear-gradient(120deg, var(--cg1, #7b2ff7), var(--cg2, #f107a3)); }
+/* linked plans (v0.6) */
+a.card.flat.linked { display: block; text-decoration: none; color: inherit; }
+a.card.flat.linked b { color: var(--cat, inherit); }
